@@ -128,3 +128,13 @@ export function previewOf(m: Msg) {
   if (m.kind === "call") return `[${(m.attach?.call as CallInfo | undefined)?.title ?? m.text ?? LABELS.call}]`;
   return LABELS[m.kind];
 }
+
+// zca-js parses a live reaction's content (cmd 612) but hands offline-synced ones (610/611) over as JSON text.
+const reactionBody = (data: Raw) => (typeof data.content === "string" ? JSON.parse(data.content) : data.content) ?? {};
+export const reactionTarget = (r: { data: Raw }) => String(reactionBody(r.data).rMsg?.[0]?.gMsgID ?? "");
+export function applyReaction(reactions: Record<string, string>, r: { data: Raw; isSelf: boolean }, ownId: string) {
+  const { rIcon, rType } = reactionBody(r.data);
+  const uid = r.isSelf ? ownId : String(r.data.uidFrom);
+  if (rType === -1 || !rIcon) delete reactions[uid];
+  else reactions[uid] = rIcon;
+}

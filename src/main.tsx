@@ -1208,7 +1208,8 @@ function Bubble({ m, mine, last, meId, onReply, onView, onJump, flash, onRetry, 
         break;
       case "video":
         bare = true;
-        body = <video class="vid" src={String(a.href)} poster={String(a.thumb || "")} controls preload="none" />;
+        // The size holds the box before the poster loads; a poster growing it fires no load event to re-pin the scroll.
+        body = <video class="vid" src={String(a.href)} poster={String(a.thumb || "")} width={params.video_width} style={params.video_height ? { aspectRatio: `${params.video_width} / ${params.video_height}` } : undefined} controls preload="none" />;
         break;
       case "voice":
         body = <><Voice a={a} flash={flash} />{meta}</>;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { callInfo, normalize, previewOf } from "./normalize";
+import { applyReaction, callInfo, normalize, previewOf, reactionTarget } from "./normalize";
 
 test("text from self", () => {
   const m = normalize({ msgId: "1", cliMsgId: "2", uidFrom: "0", msgType: "webchat", content: "chào", ts: "1700000000000" }, "t", 0, "me");
@@ -69,4 +69,16 @@ test("call bubbles follow Zalo PC titles", () => {
   expect(callInfo("recommened.misscall", { isCaller: false, calltype: 1, reason: 3 })).toMatchObject({ title: "Bạn đã từ chối", detail: "Cuộc gọi video", tone: "rejected" });
   expect(callInfo("recommened.misscall", { isCaller: true, reason: 2 })).toMatchObject({ title: "Cuộc gọi thoại đi", detail: "0 phút 0 giây" });
   expect(callInfo("recommened.calltime", { duration: 3725, isCaller: true }).detail).toBe("1 giờ 2 phút 5 giây");
+});
+
+test("reactions apply from both the live event and the offline sync, whose content is still JSON text", () => {
+  const data = (content: unknown, uidFrom = "7") => ({ msgId: "r1", cliMsgId: "c", msgType: "reaction", uidFrom, idTo: "g", ts: "1", ttl: 0, content });
+  const body = { rMsg: [{ gMsgID: "123", cMsgID: "5", msgType: 1 }], rIcon: "/-heart", rType: 0, source: 6 };
+  const reactions: Record<string, string> = {};
+  applyReaction(reactions, { data: data(JSON.stringify(body)), isSelf: false }, "me"); // old_reactions (cmd 610/611)
+  applyReaction(reactions, { data: data(body, "0"), isSelf: true }, "me"); // live reaction (cmd 612), from me
+  expect(reactions).toEqual({ "7": "/-heart", me: "/-heart" });
+  expect(reactionTarget({ data: data(JSON.stringify(body)) })).toBe("123");
+  applyReaction(reactions, { data: data({ ...body, rIcon: "", rType: -1 }), isSelf: false }, "me");
+  expect(reactions).toEqual({ me: "/-heart" });
 });

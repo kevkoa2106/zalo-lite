@@ -304,7 +304,7 @@ img { display: block; }
 .callcard .callback:hover { background: var(--hover); }
 .callcard .callback:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .calltime { display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 10px; background: var(--raised); color: var(--text-2); font-size: 11.5px; }
-video.vid { max-width: 360px; max-height: 360px; border-radius: 10px; background: #000; }
+video.vid { max-width: 360px; max-height: 360px; height: auto; border-radius: 10px; background: #000; }
 
 .reacts {
   position: absolute; bottom: -10px; right: 8px; display: flex; align-items: center; gap: 1px; padding: 1px 6px; height: 20px;

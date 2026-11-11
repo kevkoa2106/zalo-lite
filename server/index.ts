@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { phoneSync } from "./transfer";
 import { openStore, type Msg, type Store, type Thread } from "./store";
-import { normalize, previewOf } from "./normalize";
+import { applyReaction, normalize, previewOf, reactionTarget } from "./normalize";
 import { loginPcQr, PcQrError } from "./pclogin";
 import { fetchAudio } from "./media";
 import { loadSettings, saveSettings, sanitize } from "./settings";
@@ -201,6 +201,7 @@ async function ready(a: API) {
     for (const t of [ThreadType.User, ThreadType.Group]) {
       pages[t] = 0;
       l.requestOldMessages(t, store?.get(`sync:${t}`) ?? "1");
+      l.requestOldReactions(t); // shortcut: one page from the server default, page on it if older reactions stay missing
     }
   });
   l.on("message", (m) => ingest(m.data, m.threadId, m.type, true));
@@ -219,16 +220,15 @@ async function ready(a: API) {
       l.sendWs({ version: 1, cmd: type === ThreadType.User ? 510 : 511, subCmd: 1, data: { first: false, lastId: String(last), preIds: [] } });
   });
   l.on("typing", (t) => broadcast({ ev: "typing", threadId: t.threadId, uid: (t.data as any).uid }));
-  l.on("reaction", (r) => {
-    const d = r.data as any;
-    const target = store?.msg(String(d.content?.rMsg?.[0]?.gMsgID ?? ""));
-    if (!target) return;
-    const uid = r.isSelf ? me.id : String(d.uidFrom);
-    if (d.content.rType === -1 || !d.content.rIcon) delete target.reactions[uid];
-    else target.reactions[uid] = d.content.rIcon;
+  const react = (r: { data: any; isSelf: boolean }) => {
+    const target = store?.msg(reactionTarget(r));
+    if (!target) return; // shortcut: a reaction to a message not stored yet is lost, keep it aside if that shows up
+    applyReaction(target.reactions, r, me.id);
     store!.putMsg(target);
     broadcast({ ev: "msg", msg: target });
-  });
+  };
+  l.on("reaction", react);
+  l.on("old_reactions", (rs) => rs.forEach(react)); // reactions made while this app was closed
   l.on("undo", (u) => recall(String((u.data as any).content?.globalMsgId ?? "")));
   l.on("seen_messages", (ms) => broadcast({ ev: "seen", items: ms.map((m) => ({ threadId: m.threadId, data: m.data })) }));
   l.on("connected", () => console.log("realtime connected"));
