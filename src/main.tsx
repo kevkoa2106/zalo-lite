@@ -1036,6 +1036,29 @@ async function loadVoice(src: string) {
   return new Promise<AudioBuffer>((res, rej) => audioCtx!.decodeAudioData(bytes, res, rej));
 }
 
+/** Resolves on the stream's first non-zero sample, after capMs, or at once if the check fails. A Bluetooth headset sends digital silence while it switches modes. */
+async function firstSound(stream: MediaStream, capMs: number) {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const end = Date.now() + capMs;
+  let src: MediaStreamAudioSourceNode | undefined;
+  try {
+    audioCtx ??= new AudioContext();
+    await Promise.race([audioCtx.resume(), sleep(capMs)]); // resume() can stay pending without a user gesture
+    const analyser = audioCtx.createAnalyser();
+    src = audioCtx.createMediaStreamSource(stream);
+    src.connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    while (Date.now() < end) {
+      analyser.getFloatTimeDomainData(buf);
+      if (buf.some((x) => x !== 0)) break;
+      await sleep(50);
+    }
+  } catch {} // best effort: without the check the recording just starts at once
+  finally {
+    src?.disconnect();
+  }
+}
+
 /** Length of a recording in seconds, or null when the webview cannot decode it (then it is not checked). */
 async function decodedSeconds(blob: Blob) {
   try {
@@ -1469,10 +1492,10 @@ function Composer({ thread, replyTo, replyName, cancelReply, onSend, onSticker, 
   const rec = useRef<{ mr: MediaRecorder; stream: MediaStream; chunks: Blob[]; send: boolean; t0: number } | null>(null);
 
   async function startRec() {
+    if (rec.current) return;
     let stream: MediaStream;
     try {
-      // The system's voice processing (echo cancellation, noise suppression, gain) cuts audio from a Bluetooth headset in this
-      // webview: 10 s recordings came back 8.6 s with a quiet start, and 9.96 s and 9.98 s with all three off (measured with AirPods).
+      // The system's voice processing (echo cancellation, noise suppression, gain) cuts audio from a Bluetooth headset in this webview.
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     } catch {
       return flash(t("Không dùng được micro. Hãy cho phép Zalo Lite truy cập micro trong cài đặt hệ thống"));
@@ -1480,7 +1503,7 @@ function Composer({ thread, replyTo, replyName, cancelReply, onSend, onSticker, 
     // AAC (audio/mp4) is what Zalo's own voice messages use; other webviews record webm/opus.
     const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/ogg;codecs=opus"].find((t) => MediaRecorder.isTypeSupported(t));
     const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-    const r = { mr, stream, chunks: [] as Blob[], send: false, t0: Date.now() };
+    const r = { mr, stream, chunks: [] as Blob[], send: false, t0: 0 }; // t0 stays 0 until mr.start()
     mr.ondataavailable = (e) => e.data.size && r.chunks.push(e.data);
     mr.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
@@ -1499,12 +1522,17 @@ function Composer({ thread, replyTo, replyName, cancelReply, onSend, onSticker, 
       onVoice(blob, ms);
     };
     rec.current = r;
+    await firstSound(stream, 2000);
+    if (rec.current !== r) return stream.getTracks().forEach((t) => t.stop()); // cancelled during the wait; mr never started, so onstop will not release the mic
+    r.t0 = Date.now();
     mr.start();
     setRecMs(0);
   }
   function stopRec(send: boolean) {
     const r = rec.current;
-    if (!r || r.mr.state === "inactive") return;
+    if (!r) return;
+    // Inactive with t0 unset means still waiting for the first sound; inactive with t0 set means onstop is already on its way.
+    if (r.mr.state === "inactive") return void (r.t0 || (rec.current = null));
     r.send = send;
     r.mr.stop();
   }
